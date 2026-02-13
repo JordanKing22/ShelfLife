@@ -31,33 +31,66 @@ const client = new MongoClient(uri, {
     version: '1',
     strict: true,
     deprecationErrors: true,
-  }
+  },
+  maxPoolSize: 10,
+  minPoolSize: 2,
+  connectTimeoutMS: 10000,
+  socketTimeoutMS: 45000,
+  retryWrites: true,
+  retryReads: true,
 });
 
 let db;
 let usingLocalStorage = false;
 let ObjectIdClass = ObjectId;
 
-// Connect to MongoDB with fallback to local storage
-async function connectToMongo() {
+// Connect to MongoDB with retry logic and fallback to local storage
+async function connectToMongo(retries = 3) {
+  for (let attempt = 1; attempt <= retries; attempt++) {
+    try {
+      await client.connect();
+      await client.db("admin").command({ ping: 1 });
+      console.log("✅ Successfully connected to MongoDB!");
+      db = client.db("shelflife");
+      usingLocalStorage = false;
+
+      // Create indexes for query performance
+      await ensureIndexes(db);
+      return;
+    } catch (error) {
+      console.error(`⚠️ MongoDB connection attempt ${attempt}/${retries} failed:`, error.message);
+      if (attempt < retries) {
+        const delay = Math.pow(2, attempt) * 1000;
+        console.log(`Retrying in ${delay / 1000}s...`);
+        await new Promise(resolve => setTimeout(resolve, delay));
+      }
+    }
+  }
+
+  console.log("📦 All MongoDB connection attempts failed. Falling back to local storage...");
+
+  // Use local storage as fallback
+  const localDB = new LocalStorageDB();
+  await localDB.init();
+  db = localDB;
+  usingLocalStorage = true;
+  ObjectIdClass = LocalObjectId;
+
+  console.log("✅ Using local storage backend");
+}
+
+// Create database indexes for query performance
+async function ensureIndexes(database) {
   try {
-    await client.connect();
-    await client.db("admin").command({ ping: 1 });
-    console.log("✅ Successfully connected to MongoDB!");
-    db = client.db("shelflife");
-    usingLocalStorage = false;
+    await Promise.all([
+      database.collection('pantry').createIndex({ userId: 1 }),
+      database.collection('recipes').createIndex({ userId: 1, createdAt: -1 }),
+      database.collection('recipe_clicks').createIndex({ userId: 1, timestamp: -1 }),
+      database.collection('users').createIndex({ email: 1 }, { unique: true }),
+    ]);
+    console.log("✅ Database indexes ensured");
   } catch (error) {
-    console.error("⚠️ MongoDB connection failed:", error.message);
-    console.log("📦 Falling back to local storage...");
-    
-    // Use local storage as fallback
-    const localDB = new LocalStorageDB();
-    await localDB.init();
-    db = localDB;
-    usingLocalStorage = true;
-    ObjectIdClass = LocalObjectId;
-    
-    console.log("✅ Using local storage backend");
+    console.warn("⚠️ Index creation warning:", error.message);
   }
 }
 
@@ -65,34 +98,30 @@ async function connectToMongo() {
 app.use(cors());
 app.use(express.json());
 
-// Simple authentication middleware
+// Authentication middleware with user verification
 const authenticateUser = async (req, res, next) => {
   try {
     const userId = req.headers['x-user-id'];
-    console.log('Auth middleware - received userId:', userId);
-    
+
     if (!userId) {
-      console.log('Auth middleware - no user ID provided');
       return res.status(401).json({ error: 'User ID required' });
     }
-    
-    // Verify user exists
-    console.log('Auth middleware - looking up user in database');
-    const user = await db.collection('users').findOne({ _id: new ObjectIdClass(userId) });
-    console.log('Auth middleware - user found:', user ? 'YES' : 'NO');
-    
+
+    // Verify user exists (only fetches _id to minimize data transfer)
+    const user = await db.collection('users').findOne(
+      { _id: new ObjectIdClass(userId) },
+      { projection: { _id: 1 } }
+    );
+
     if (!user) {
-      console.log('Auth middleware - user not found in database');
       return res.status(401).json({ error: 'Invalid user', userId: userId });
     }
-    
+
     req.userId = userId;
-    console.log('Auth middleware - authentication successful');
     next();
   } catch (error) {
-    console.error('Authentication error:', error);
-    console.error('Error details:', error.message);
-    res.status(401).json({ error: 'Authentication failed', details: error.message });
+    console.error('Authentication error:', error.message);
+    res.status(401).json({ error: 'Authentication failed' });
   }
 };
 
@@ -291,21 +320,14 @@ app.post('/api/auth/signin', async (req, res) => {
 
 // Update user onboarding for authenticated user
 app.put('/api/users/onboarding', authenticateUser, async (req, res) => {
-  console.log('=== ONBOARDING ENDPOINT CALLED ===');
-  console.log('Request headers:', req.headers);
-  console.log('Request body:', req.body);
-  
   try {
-    const { 
-      householdSize, 
-      dietaryPreferences, 
-      cookingStyle, 
-      cookingGoals, 
-      onboardingCompleted 
+    const {
+      householdSize,
+      dietaryPreferences,
+      cookingStyle,
+      cookingGoals,
+      onboardingCompleted
     } = req.body;
-
-    console.log('Updating onboarding for user:', req.userId);
-    console.log('Onboarding data:', req.body);
 
     const updateData = {
       householdSize: parseInt(householdSize),
@@ -382,8 +404,13 @@ async function startServer() {
 startServer().catch(console.error);
 
 // Graceful shutdown
-process.on('SIGINT', async () => {
-  console.log('Shutting down gracefully...');
-  await client.close();
+async function shutdown(signal) {
+  console.log(`${signal} received. Shutting down gracefully...`);
+  if (!usingLocalStorage) {
+    await client.close();
+  }
   process.exit(0);
-});
+}
+
+process.on('SIGINT', () => shutdown('SIGINT'));
+process.on('SIGTERM', () => shutdown('SIGTERM'));

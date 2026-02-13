@@ -10,7 +10,16 @@ import RecipeDetails from "./pages/RecipeDetails";
 import NotFound from "./pages/NotFound";
 import LoginPage from "./components/LoginPage";
 
-const queryClient = new QueryClient();
+const queryClient = new QueryClient({
+  defaultOptions: {
+    queries: {
+      staleTime: 30000,       // 30s - pantry data doesn't change that fast
+      gcTime: 600000,         // 10min cache before garbage collection
+      refetchOnWindowFocus: false,
+      retry: 1,
+    },
+  },
+});
 
 const AppContent = () => {
   const { user, loading } = useAuth();

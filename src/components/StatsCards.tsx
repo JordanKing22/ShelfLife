@@ -8,10 +8,15 @@ interface StatsCardsProps {
 }
 
 const StatsCards = ({ items, savedItemsCount = 0 }: StatsCardsProps) => {
-  const freshItems = items.filter(item => item.status === 'fresh').length;
-  const expiringItems = items.filter(item => item.status === 'expiring').length;
-  const criticalItems = items.filter(item => item.status === 'critical').length;
-  const expiredItems = items.filter(item => item.status === 'expired').length;
+  // Single-pass counting instead of 4 separate filter operations
+  const counts = items.reduce((acc, item) => {
+    acc[item.status] = (acc[item.status] || 0) + 1;
+    return acc;
+  }, {} as Record<string, number>);
+  const freshItems = counts['fresh'] || 0;
+  const expiringItems = counts['expiring'] || 0;
+  const criticalItems = counts['critical'] || 0;
+  const expiredItems = counts['expired'] || 0;
   const totalItems = items.length;
 
   // Use the actual saved items count passed from parent component

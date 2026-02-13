@@ -108,14 +108,19 @@ class ApiService {
 
   // Recipe operations
   async saveRecipes(recipes: Recipe[]): Promise<void> {
-    // Save each recipe individually
-    for (const recipe of recipes) {
-      await fetch(`${API_BASE_URL}/recipes`, {
-        method: 'POST',
-        headers: this.getAuthHeaders(),
-        body: JSON.stringify(recipe),
-      });
-    }
+    // Save all recipes in parallel for better performance
+    await Promise.all(
+      recipes.map(async (recipe) => {
+        const response = await fetch(`${API_BASE_URL}/recipes`, {
+          method: 'POST',
+          headers: this.getAuthHeaders(),
+          body: JSON.stringify(recipe),
+        });
+        if (!response.ok) {
+          console.error(`Failed to save recipe: ${recipe.recipeName}`);
+        }
+      })
+    );
   }
 
   async getRecipes(): Promise<Recipe[]> {
@@ -149,6 +154,17 @@ class ApiService {
       console.error('Error saving recipe click:', error);
       // Don't throw error for recipe clicks as it's non-critical
     }
+  }
+
+  // User profile
+  async getUserProfile(userId: string): Promise<any> {
+    const response = await fetch(`${API_BASE_URL}/users/${userId}`, {
+      headers: this.getAuthHeaders(),
+    });
+    if (!response.ok) {
+      throw new Error(`HTTP error! status: ${response.status}`);
+    }
+    return await response.json();
   }
 
   // Health check
