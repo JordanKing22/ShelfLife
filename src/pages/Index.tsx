@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useMemo, useCallback } from "react";
 import { Plus, LogOut, Home, ChefHat, Users, FastForward } from "lucide-react";
 import Logo from "@/components/ui/logo";
 import { Button } from "@/components/ui/button";
@@ -101,48 +101,26 @@ const Index = () => {
 
   const fetchUserProfile = async () => {
     if (!user) return;
-    
+
+    const fallbackProfile: UserProfile = {
+      _id: user._id,
+      email: user.email,
+      name: user.name,
+      full_name: user.name,
+      createdAt: user.createdAt,
+      dietaryPreferences: [],
+      cookingStyle: '',
+      cookingGoals: [],
+      onboardingCompleted: false,
+      householdSize: 1
+    };
+
     try {
-      // Fetch complete user profile from MongoDB
-      const response = await fetch(`http://localhost:3001/api/users/${user._id}`, {
-        headers: {
-          'x-user-id': user._id.toString(),
-        },
-      });
-      
-      if (response.ok) {
-        const fullProfile = await response.json();
-        setUserProfile(fullProfile);
-      } else {
-        // Fallback to basic profile with defaults
-        setUserProfile({
-          _id: user._id,
-          email: user.email,
-          name: user.name,
-          full_name: user.name,
-          createdAt: user.createdAt,
-          dietaryPreferences: [],
-          cookingStyle: '',
-          cookingGoals: [],
-          onboardingCompleted: false,
-          householdSize: 1
-        });
-      }
+      const fullProfile = await apiService.getUserProfile(user._id);
+      setUserProfile(fullProfile);
     } catch (error) {
       console.error('Error fetching user profile:', error);
-      // Set basic profile on error
-      setUserProfile({
-        _id: user._id,
-        email: user.email,
-        name: user.name,
-        full_name: user.name,
-        createdAt: user.createdAt,
-        dietaryPreferences: [],
-        cookingStyle: '',
-        cookingGoals: [],
-        onboardingCompleted: false,
-        householdSize: 1
-      });
+      setUserProfile(fallbackProfile);
     }
   };
 
@@ -491,16 +469,16 @@ const Index = () => {
     }, 500);
   };
 
-  // Get expiring items (within 3 days)
-  const getExpiringItems = () => {
+  // Get expiring items (within 3 days) - memoized to avoid recalculation on every render
+  const getExpiringItems = useCallback(() => {
     const threeDaysFromNow = new Date();
     threeDaysFromNow.setDate(threeDaysFromNow.getDate() + 3);
-    
+
     return pantryItems.filter(item => {
       const expiryDate = new Date(item.expiryDate);
       return expiryDate <= threeDaysFromNow && item.status !== 'expired';
     });
-  };
+  }, [pantryItems]);
 
   // Demo function to advance dates for testing expiry notifications
   const handleAdvanceDates = async () => {
@@ -549,7 +527,7 @@ const Index = () => {
     }
   };
 
-  const expiringItems = getExpiringItems();
+  const expiringItems = useMemo(() => getExpiringItems(), [getExpiringItems]);
 
   if (loading) {
     return (

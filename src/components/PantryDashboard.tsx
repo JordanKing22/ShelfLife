@@ -1,8 +1,27 @@
+import { useMemo } from "react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { CheckCircle, Clock, AlertTriangle, Trash2, Snowflake } from "lucide-react";
 import { PantryItem } from "@/pages/Index";
+
+// Extracted constants to avoid re-creating arrays on every render/function call
+const FREEZABLE_CATEGORIES = new Set([
+  'meat', 'poultry', 'seafood', 'vegetables', 'fruits',
+  'bread', 'leftovers', 'prepared', 'grains', 'pasta',
+  'rice', 'beans', 'nuts', 'seeds', 'herbs', 'spices',
+  'frozen', 'bakery',
+]);
+
+const NON_FREEZABLE_ITEMS = [
+  'eggs', 'milk', 'yogurt', 'cheese', 'cream', 'butter',
+  'lettuce', 'cucumber', 'tomatoes', 'potatoes', 'onions',
+  'garlic', 'avocado', 'bananas', 'citrus', 'mayo',
+  'mayonnaise', 'sour cream', 'cottage cheese', 'ricotta',
+  'cream cheese',
+];
+
+const STATUS_ORDER: Record<string, number> = { expired: 0, critical: 1, expiring: 2, fresh: 3 };
 
 interface PantryDashboardProps {
   items: PantryItem[];
@@ -68,57 +87,10 @@ const PantryDashboard = ({ items, onMarkAsUsed, onFreezeItem }: PantryDashboardP
   };
 
   const canItemBeFreezed = (category: string, name: string): boolean => {
-    const freezableCategories = [
-      'meat',
-      'poultry', 
-      'seafood',
-      'vegetables',
-      'fruits',
-      'bread',
-      'leftovers',
-      'prepared',
-      'grains',
-      'pasta',
-      'rice',
-      'beans',
-      'nuts',
-      'seeds',
-      'herbs',
-      'spices',
-      'frozen',
-      'bakery'
-    ];
-
-    // Items that generally shouldn't be frozen
-    const nonFreezableItems = [
-      'eggs',
-      'milk',
-      'yogurt',
-      'cheese',
-      'cream',
-      'butter',
-      'lettuce',
-      'cucumber',
-      'tomatoes',
-      'potatoes',
-      'onions',
-      'garlic',
-      'avocado',
-      'bananas',
-      'citrus',
-      'mayo',
-      'mayonnaise',
-      'sour cream',
-      'cottage cheese',
-      'ricotta',
-      'cream cheese'
-    ];
-
-    const categoryLower = category.toLowerCase();
     const nameLower = name.toLowerCase();
 
     // Check if the item name contains any non-freezable keywords
-    const containsNonFreezable = nonFreezableItems.some(item => 
+    const containsNonFreezable = NON_FREEZABLE_ITEMS.some(item =>
       nameLower.includes(item) || item.includes(nameLower)
     );
 
@@ -126,14 +98,14 @@ const PantryDashboard = ({ items, onMarkAsUsed, onFreezeItem }: PantryDashboardP
       return false;
     }
 
-    // Check if category is generally freezable
-    return freezableCategories.includes(categoryLower);
+    // Check if category is generally freezable (Set.has is O(1) vs Array.includes O(n))
+    return FREEZABLE_CATEGORIES.has(category.toLowerCase());
   };
 
-  const sortedItems = [...items].sort((a, b) => {
-    const statusOrder = { expired: 0, critical: 1, expiring: 2, fresh: 3 };
-    return statusOrder[a.status] - statusOrder[b.status];
-  });
+  const sortedItems = useMemo(() =>
+    [...items].sort((a, b) => STATUS_ORDER[a.status] - STATUS_ORDER[b.status]),
+    [items]
+  );
 
   if (items.length === 0) {
     return (
